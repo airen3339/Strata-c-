@@ -169,3 +169,9 @@ Therefore:
 - [OMP MTP sequence preparation and base/LoRA labels](https://github.com/wolfiesch/omp-lora/blob/main/mtp/data.py)
 
 No model payload was downloaded, no adapter was merged, and no conversion or MSI/GPU test was performed.
+
+### Provenance caveat: LoRA base revision is still unverified
+
+The OMP exporter and MTP implementation pin their reference Qwen4 files to `849378c8db0d4537b7c6731738147378729d8920`. However, the separate PEFT trainer `train/train.py` exposes `--revision` with a default of `None`; its public training source does not itself prove that the v3 LoRA was trained from that exact immutable revision. The Hugging Face model card identifies `Qwen/Qwen4-35B-A3B` as the base model but does not, in the material inspected here, establish the exact adapter-training commit.
+
+Consequently, do not treat the exporter/MTP reference revision as proof of the LoRA's training-base revision. The adapter's published `adapter_config.json`, repository commit metadata, and training-run metadata still need to be inspected before any faithful reproduction. This provenance gap does not change the conclusion that the published MTP was matched to the merged `v3t-mask` trunk; it limits how precisely we can reconstruct that trunk from public source alone.
