@@ -1,0 +1,105 @@
+# Qwen4 OMP-v3 MTP on the MSI: reproducible compatibility and A/B plan
+
+**Status:** experiment plan only. No model files were downloaded and no MSI run is claimed.
+
+## Goal
+
+Determine whether the OMP-v3 Qwen4-35B-A3B MTP draft layer can be converted into Strata's runtime format and whether it is useful with the existing GSQ-RCO IQ3_XXS trunk on a single RTX 3050 Laptop GPU (4 GiB VRAM, 16 GiB system RAM).
+
+This is a compatibility and measurement exercise, not a proposal to change Strata defaults or to claim the upstream OMP benchmark transfers to this machine.
+
+## Existing upstream support (checked 2026-12-08)
+
+- `terminal/tools/qwen4_mtp_rt.py` is the Qwen4 GGUF runtime packer. It reads a `qwen4exp` MTP block and writes `dense.bin`, `dense.txt`, `experts.bin` and `experts.txt`.
+- The current implementation also exposes a `--safetensors` input path for Hugging Face Qwen4 MTP checkpoints. That path maps the HF `mtp.*` / `mtp.layers.0.*` tensor family, adds the Qwen4/Gemma RMSNorm offset (default `1.0`), and supports expert output formats `iq4_nl`, `q4_0` and `q8_0`.
+- The GGUF path supports `native`, `iq4_nl`, `q4_0` and `q8_0` expert formats.
+- The upstream Qwen4 guide documents the official Unsloth Q8_0 MTP GGUF sidecar and the runtime invocation. PR #7786 adds the GGUF packer and its IQ4_NL route; PR #7779 (merged) updates the BF16 MTP route for Qwen4 shapes.
+- PR #8061 is a separate in-file MTP engine/geometry path. Do not mix its in-file drafter with this standalone sidecar experiment.
+
+References:
+- [Qwen4 MTP runtime packer](https://github.com/Niko1221/Strata/blob/main/terminal/tools/qwen4_mtp_rt.py)
+- [Qwen4 guide](https://github.com/Niko1221/Strata/blob/main/docs/QWEN4_35B.md)
+- [PR #7786: GGUF MTP runtime packer](https://github.com/Niko1221/Strata/pull/7786)
+- [PR #7779: BF16 MTP shape support](https://github.com/Niko1221/Strata/pull/7779)
+- [PR #8061: in-file MTP head](https://github.com/Niko1221/Strata/pull/8061)
+
+## Critical compatibility gate: OMP-v3 is not yet certified
+
+The existence of a generic Qwen4 Safetensors/ GGUF conversion path does **not** prove that the OMP-v3 checkpoint has the exact tensor names, shapes, normalization convention, fused projections, or tokenizer/trunk assumptions expected by that path.
+
+The OMP-v3 MTP was trained against an OMP-v3 LoRA-adapted trunk. Our GSQ-RCO IQ3_XXS trunk is not LoRA-merged. Treat this as a deliberate draft/target mismatch experiment.
+
+Before conversion, record from the pinned OMP-v3 repository revision and HF file headers:
+
+1. Exact model repository revisions and SHA-256 for every downloaded file.
+2. Safetensors index and complete tensor-name inventory, dtype and shapes (header-only; do not load tensor payloads just to inspect names).
+3. GGUF metadata: `general.architecture`, Qwen4 dimensions, `block_count`, `nextn_predict_layers`, expert count/width, and tensor names/types.
+4. Whether OMP-v3 provides a standalone sidecar, a Safetensors checkpoint, or both, and whether the two contain the same weights.
+5. Exact LoRA base revision, adapter revision and target modules. Do not merge the 35B BF16 trunk on the MSI.
+6. Compare every required source tensor against the corresponding converter input key and expected shape. Any missing, extra-but-semantic, fused, or differently oriented tensor is a STOP condition until explicitly mapped and tested.
+
+**Do not infer compatibility from the filename or from the fact that both models are called Qwen4.** Do not silently rename tensors or apply a second RMSNorm offset.
+
+## Test arms
+
+Keep the target trunk, pack, tokenizer, runtime build, prompts and runtime flags identical across arms.
+
+| Arm | Draft source | Expert format | Purpose |
+| --- | --- | --- | --- |
+| A | Official Qwen4 MTP Q8_0 sidecar | IQ4_NL | Strata-compatible control with reduced draft footprint |
+| B | OMP-v3 MTP checkpoint, only after the compatibility gate passes | IQ4_NL | Main experiment |
+| C | Same OMP-v3 checkpoint | Q8_0 | Separate draft quantization loss from training/trunk mismatch |
+| D (optional) | Official Qwen4 MTP sidecar | Q8_0 | High-precision control |
+
+If OMP-v3 is available only as Safetensors, use the converter's Safetensors path only after the header audit. If it is available as GGUF, use the GGUF path only after checking its metadata and tensor layout. Do not convert an unverified source.
+
+## Conversion and artifact validation
+
+For each accepted source:
+
+- Pin the converter commit and Python/gguf dependencies.
+- Convert into a new, isolated output directory; never overwrite the existing model pack or baseline runtime.
+- Record the exact command, stdout, exit status, source revision, file hashes, output sizes and elapsed time.
+- Validate that all four runtime files exist and that `dense.txt` / `experts.txt` offsets, lengths, dimensions and format IDs agree with the binary files.
+- Run the upstream converter unit tests, including the relevant GGUF or Safetensors tests, before using the output.
+- Compare tensor inventories and shapes against the expected runtime manifest. Reject NaN/Inf, truncation, duplicate keys, unexpected tensor counts or size mismatches.
+- Keep the official Qwen4 and OMP-v3 outputs separate.
+
+## MSI execution protocol (only after GitHub gates pass)
+
+Machine: MSI Thin 15 B12UC, i7-12650H, 16 GiB RAM, RTX 3050 Laptop 4 GiB VRAM (sm_86). The existing GSQ-RCO IQ3_XXS trunk and pack are immutable inputs.
+
+1. Capture a no-MTP baseline with the exact current Strata engine commit, model/pack hashes, expert profile, context, KV type, prefill size, CPU worker count, GPU selection and environment.
+2. Confirm available disk, `MemAvailable`, swap use and idle VRAM before each arm. Abort if the expected MTP allocation leaves insufficient headroom for the trunk, verify graph, KV and desktop.
+3. Start with a short 2K-context smoke and `--spec 2` (or the equivalent supported by the pinned engine). Do not assume CLI flags from another Strata revision.
+4. Verify logs explicitly report that the intended MTP runtime loaded, its expert format and actual VRAM allocation. A successful launcher exit alone is not evidence.
+5. Run the same fixed prompts with greedy decoding and matched output caps. Record proposed/accepted draft tokens and acceptance ratio, decode tok/s, prefill tok/s, TTFT, wall time, peak VRAM, peak RSS, swap delta, errors and output text.
+6. If stable, repeat at 8K context. Increase speculation depth only as a separate variable.
+7. Use interleaved A/B/A runs (at least three measured repetitions per arm); report medians and ranges. If sample count or variability is insufficient, label results exploratory.
+8. Preserve raw logs and machine-readable JSON/CSV in a new LEONES experiment directory; include commit and SHA-256 provenance.
+
+### Stop conditions
+
+- Converter key/shape mismatch or ambiguous normalization.
+- Runtime does not identify the selected MTP source unambiguously.
+- OOM, sustained swap growth, thermal/power throttling, or unstable output.
+- No measurable accepted drafts after confirming the drafter is actually active.
+- Any comparison changes the target trunk, pack, profile, context, KV, prompt or engine revision between arms.
+
+## Interpretation rules
+
+- The OMP-v3 published acceptance/throughput numbers are not MSI predictions and must not be copied into our results.
+- Acceptance on the unadapted GSQ-RCO trunk measures cross-trunk draft compatibility, not the standalone quality of the OMP-v3 model.
+- A Q8_0 vs IQ4_NL comparison isolates draft quantization only if the underlying checkpoint and all other settings are identical.
+- Speculative decoding must be checked against the target model's greedy output under the same runtime semantics. Report any mismatch; do not assume equivalence.
+- A single successful response is a smoke test, not a benchmark.
+- No LoRA merge, training, or dataset fine-tuning is in scope for the MSI.
+
+## Upstream references
+
+- [OMP-v3 LoRA](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-lora)
+- [OMP-v3 MTP GGUF](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-mtp-GGUF)
+- [OMP-v3 training dataset](https://huggingface.co/datasets/wolfiesch/omp-v3-sft-deepseek-flash)
+- [OMP LoRA training/evaluation repository](https://github.com/wolfiesch/omp-lora)
+
+The dataset is training material, not an independent evaluation set. It is not to be downloaded or trained on as part of this MSI experiment.
