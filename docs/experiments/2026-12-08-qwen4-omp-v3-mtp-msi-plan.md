@@ -175,3 +175,36 @@ No model payload was downloaded, no adapter was merged, and no conversion or MSI
 The OMP exporter and MTP implementation pin their reference Qwen4 files to `849378c8db0d4537b7c6731738147378729d8920`. However, the separate PEFT trainer `train/train.py` exposes `--revision` with a default of `None`; its public training source does not itself prove that the v3 LoRA was trained from that exact immutable revision. The Hugging Face model card identifies `Qwen/Qwen4-35B-A3B` as the base model but does not, in the material inspected here, establish the exact adapter-training commit.
 
 Consequently, do not treat the exporter/MTP reference revision as proof of the LoRA's training-base revision. The adapter's published `adapter_config.json`, repository commit metadata, and training-run metadata still need to be inspected before any faithful reproduction. This provenance gap does not change the conclusion that the published MTP was matched to the merged `v3t-mask` trunk; it limits how precisely we can reconstruct that trunk from public source alone.
+
+## Runtime feasibility addendum (2026-12-09): official OMP path vs MSI constraints
+
+The published OMP-v3 LoRA model card provides a concrete reference launch path for llama.cpp >= b12973:
+
+- Main model: `ggml-org/Qwen4-35B-A3B-GGUF`, Q4_K_M shards.
+- Adapter: `Qwen4-35B-A3B-omp-v3-lora-f16.gguf`, loaded with `--lora`.
+- Matched draft: `Qwen4-35B-A3B-omp-v3-mtp-Q4_K_M.gguf`, loaded with `-md`.
+- Speculative mode: `--spec-type draft-mtp --spec-draft-n-max 3`.
+- The same model card lists a separate PEFT Safetensors adapter and documents a BF16 merge path for vLLM; that is not the Strata MTP converter path.
+
+The model card reports the main Q4_K_M repository artifact at approximately 32.9 GB and the LoRA GGUF at 50.2 MB. The OMP MTP repository publishes Q4_K_M, Q8_0 and BF16 variants; the Q4_K_M head is approximately 1.3 GB according to the published artifact information previously reviewed.
+
+### MSI decision
+
+Our current MSI has 16 GB system RAM and a 4 GB RTX 3050. The official OMP Q4_K_M main-model artifact alone exceeds system RAM before runtime overhead, KV cache, MTP, adapter, or OS memory are considered. Therefore, the official matched OMP-v3 launch recipe is **not a viable direct MSI run** with the published Q4_K_M base.
+
+Our existing GSQ-RCO IQ3_XXS model is a separate, smaller quantized trunk and does not restore the matched-training relationship. Loading the OMP MTP beside it would remain a cross-trunk transfer experiment. A smaller draft quantization may reduce draft residency, but it does not solve the main-model memory gap or the trunk mismatch.
+
+### Practical next steps
+
+1. Keep the official OMP-v3 configuration as a reference target for a machine with sufficient memory, not as an MSI execution target.
+2. Keep the current MSI GSQ-RCO line focused on a draft trained or validated against that exact GSQ-RCO trunk.
+3. If investigating cross-trunk transfer, first complete artifact-level metadata and tensor checks, then perform a small CPU-side structural/loader validation without launching full inference.
+4. Do not download the multi-tens-of-GB main model, merge LoRA weights, or start MSI/GPU tests as part of this phase.
+
+### References
+
+- [OMP-v3 LoRA model card and llama.cpp quickstart](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-lora)
+- [OMP-v3 MTP GGUF repository](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-mtp-GGUF)
+- [ggml-org Qwen4-35B-A3B GGUF model card and quantization sizes](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF)
+
+This feasibility assessment is based on published model-card metadata, not on downloading or inspecting the actual weight payloads. Artifact SHA-256, immutable revisions, and binary tensor tables remain outstanding.
