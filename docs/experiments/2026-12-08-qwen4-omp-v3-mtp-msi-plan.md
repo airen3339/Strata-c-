@@ -103,3 +103,36 @@ Machine: MSI Thin 15 B12UC, i7-12650H, 16 GiB RAM, RTX 3050 Laptop 4 GiB VRAM (s
 - [OMP LoRA training/evaluation repository](https://github.com/wolfiesch/omp-lora)
 
 The dataset is training material, not an independent evaluation set. It is not to be downloaded or trained on as part of this MSI experiment.
+
+
+## Audit addendum (2026-12-09): OMP-v3 export and LoRA source review
+
+Reviewed the public OMP implementation at `wolfiesch/omp-lora`, including `mtp/export.py`, `mtp/FEASIBILITY.md`, and `train/train.py`, and compared its documented/exported naming conventions with Strata's current `terminal/tools/qwen4_mtp_rt.py`.
+
+### Findings confirmed in source
+
+- OMP's `mtp/export.py` pins the base Qwen4 HF revision to `849378c8db0d4537b7c6731738147378729d8920`.
+- Its mini-HF export collects the 31 `mtp.*` tensors and adds the untouched shared token embedding and LM-head tensors from a separately supplied `trunk_head.safetensors`; the script therefore checks for 33 Safetensors entries in that intermediate file.
+- The documented GGUF control export contains 32 tensors and is compared by tensor name, shape, quantization type, and (where requested) dequantized values or per-tensor SHA-256 fingerprints. These are different artifact-level counts and must not be conflated.
+- OMP invokes the stock llama.cpp `convert_hf_to_gguf.py --mtp --outtype bf16` path. Its Q4_K_M quantization command explicitly preserves `hc_*` tensors as BF16 using `--tensor-type hc_=bf16`; Q8_0 follows a different quantization path.
+- The OMP feasibility document describes the MTP head as 31 top-level `mtp.*` tensors and says the head shares `embed_tokens` and `lm_head` with its trunk. The published README reports 60/60 greedy-output matches in its own live test; this is upstream evidence, not a Strata/MSI result.
+- OMP's training script defines LoRA targets on Qwen4 trunk layers: attention `q_proj/k_proj/v_proj/o_proj`, linear-attention `in_proj_qkv/in_proj_z/out_proj`, and shared-expert `gate_proj/up_proj/down_proj`. This is a more precise description than treating the adapter as a generic all-linear LoRA.
+- Strata's Safetensors converter reads the corresponding `mtp.*` and `mtp.layers.0.*` key families, infers geometry from tensor shapes, expects fused routed-expert `gate_up_proj` with shape `[NE, 2*FF, N]` and `down_proj` with shape `[NE, N, FF]`, and applies a default +1.0 offset to zero-centered RMSNorm weights. That normalization convention must be checked against the actual OMP Safetensors header/values before conversion; do not apply an offset twice.
+- Strata's GGUF path requires `general.architecture=qwen4exp` and the expected Qwen4 MTP metadata/tensor names. OMP's use of the stock llama.cpp MTP exporter is encouraging, but does not replace inspection of the published GGUF header.
+
+### Compatibility interpretation
+
+The source review supports a plausible path for **MTP format conversion**. It does not establish that the tuned OMP MTP is a good drafter for Strata's unmerged GSQ-RCO IQ3_XXS trunk. The MTP was trained against an OMP-v3 LoRA-adapted trunk, while our proposed target trunk is different.
+
+It also does not establish **PEFT LoRA runtime support in Strata**. The inspected Strata MTP converter converts the draft head; it is not a PEFT adapter loader or merger. The OMP adapter's target modules and base revision must be audited separately before proposing a Strata LoRA integration.
+
+### Remaining hard gates (not run)
+
+1. Obtain immutable HF revisions and SHA-256 values for the published OMP-v3 GGUF, Safetensors and LoRA adapter.
+2. Read the actual GGUF metadata and tensor table; compare all required names, shapes, types and offsets against Strata's GGUF reader.
+3. Read the Safetensors header only; compare every key, shape and dtype against Strata's loader, including the QSA indexer keys and expert orientation.
+4. Verify the OMP norm parameterization against Strata's `norm_offset=1.0` assumption.
+5. Inspect the adapter config and exact base-model revision; determine whether Strata has a supported PEFT loading path or whether a separately validated merge/export route is required.
+6. Only then run converter tests. Do not start an MSI runtime test until the source artifact passes these gates.
+
+No OMP model payload was downloaded, no converter was run, no adapter was merged, and no MSI/GPU test was performed during this audit.
