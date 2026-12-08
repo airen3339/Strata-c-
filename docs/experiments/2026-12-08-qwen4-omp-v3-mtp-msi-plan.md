@@ -136,3 +136,36 @@ It also does not establish **PEFT LoRA runtime support in Strata**. The inspecte
 6. Only then run converter tests. Do not start an MSI runtime test until the source artifact passes these gates.
 
 No OMP model payload was downloaded, no converter was run, no adapter was merged, and no MSI/GPU test was performed during this audit.
+
+## Audit addendum 2 (2026-12-09): exact OMP-v3 MTP training target
+
+A deeper review of OMP's `docs/pipeline.md`, `mtp/train.py`, `mtp/extract_h.py`, and `mtp/data.py` resolves an important ambiguity in the previous addendum.
+
+### What the published MTP head was actually matched to
+
+- OMP's pipeline records that the published `v3t-mask` MTP head was trained on 470 scrubbed sequences: 389 base sequences plus 81 completed `v3t-mask` Mac runs, split by task into 248 train / 74 validation / 148 test sequences.
+- Crucially, the hidden-state cache used for that MTP training was extracted from the **merged `v3t-mask` trunk**, not merely from an arbitrary base Qwen4 checkpoint. The pipeline records the exact run as `train.py --train nonexpert --lr 2e-5 --kl 0.5`, best at epoch 3.
+- `mtp/extract_h.py` defaults to the pinned Qwen4 base revision `849378c8db0d4537b7c6731738147378729d8920`, but its `--model` argument accepts the actual trunk checkpoint; the pipeline explicitly identifies the extracted hidden states as coming from merged `v3t-mask`.
+- `mtp/data.py` separates LoRA-active trajectories from base trajectories (labels `lora` and `base`); the default path excludes LoRA runs unless `--include-lora` is set. The published MTP training report explicitly states the 81 `v3t-mask` runs were included.
+- The LoRA itself is a rank-16 PEFT adapter trained for the OMP coding-agent workflow. Its targets are attention, linear-attention and shared-expert projections; it does not target the shared token embedding or LM head. The OMP export therefore carries the unchanged shared embedding/LM-head tensors alongside the tuned MTP tensors.
+
+### Consequence for this Strata experiment
+
+The OMP-v3 MTP is a **matched draft for Qwen4-35B-A3B + the OMP-v3 `v3t-mask` LoRA**, as demonstrated by OMP's own 60-turn A/B/A measurement. It is not a matched draft for our GSQ-RCO IQ3_XXS trunk. The latter is a separately fine-tuned/quantized derivative, and Strata's MTP converter does not apply the OMP PEFT adapter.
+
+Therefore:
+
+1. Any OMP-v3 MTP run against the existing GSQ-RCO IQ3_XXS model must be labelled a **cross-trunk compatibility probe**, not a reproduction of OMP's matched MTP result.
+2. Do not expect the published 0.7528 acceptance or +24.4% decode result to transfer to GSQ-RCO. Those measurements belong to the matched Qwen4 + `v3t-mask` LoRA configuration.
+3. A faithful reproduction of the published configuration would require the exact Qwen4 base revision, the OMP-v3 adapter applied to that base, and the matched OMP-v3 MTP head. Strata would additionally need a validated adapter application/merge route; the inspected MTP packer alone does not provide it.
+4. Even adding LoRA support would not make the adapter/MTP automatically compatible with GSQ-RCO: the target trunk weights and training lineage would still differ.
+5. Keep the existing GSQ-RCO experiment only if its research question is explicitly cross-trunk draft transfer. Otherwise, stop before conversion/runtime and treat the matched OMP configuration as a separate future integration target.
+
+### Additional source references
+
+- [OMP pipeline: v3t-mask MTP training and matched live results](https://github.com/wolfiesch/omp-lora/blob/main/docs/pipeline.md)
+- [OMP MTP trainer](https://github.com/wolfiesch/omp-lora/blob/main/mtp/train.py)
+- [OMP MTP hidden-state extraction](https://github.com/wolfiesch/omp-lora/blob/main/mtp/extract_h.py)
+- [OMP MTP sequence preparation and base/LoRA labels](https://github.com/wolfiesch/omp-lora/blob/main/mtp/data.py)
+
+No model payload was downloaded, no adapter was merged, and no conversion or MSI/GPU test was performed.
