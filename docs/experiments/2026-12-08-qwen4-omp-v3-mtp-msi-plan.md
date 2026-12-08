@@ -208,3 +208,42 @@ Our existing GSQ-RCO IQ3_XXS model is a separate, smaller quantized trunk and do
 - [ggml-org Qwen4-35B-A3B GGUF model card and quantization sizes](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF)
 
 This feasibility assessment is based on published model-card metadata, not on downloading or inspecting the actual weight payloads. Artifact SHA-256, immutable revisions, and binary tensor tables remain outstanding.
+
+## Public artifact metadata checkpoint (2026-12-09)
+
+The Hugging Face file pages expose Xet pointer metadata without downloading the model payloads. This advances the artifact-integrity gate, but does not replace parsing the GGUF/Safetensors headers.
+
+| Artifact | Published size | SHA-256 |
+| --- | ---: | --- |
+| `Qwen4-35B-A3B-omp-v3-mtp-Q4_K_M.gguf` | 1.29 GB | `c1f90c14b954a746172700ebc79185dbf86e5bc5e32dceca9744a6dd7b4bdfeb` |
+| `Qwen4-35B-A3B-omp-v3-lora-f16.gguf` | 50.2 MB | `be8617a284b66a6ffbc9ddb370505af55902d5b25a7fd860abfdbda21024de16` |
+| `adapter_model.safetensors` | 76.8 MB | `e90db3faf59d24b3ec7c3433565d5aa57d094ef824d2ad34aafeed8246cf66f4` |
+
+The file pages associate the adapter files with commit `a646771` and the MTP GGUF with commit `54b2d86` (verified commits shown by Hugging Face). The current adapter repository tree shows commit `6505ead`; the MTP repository tree shows `d7d6507`. These short identifiers are recorded as page-visible revision evidence, not substituted for full immutable commit hashes.
+
+### Adapter configuration inspection
+
+The published `adapter_config.json` is visible in the Hugging Face file viewer. It confirms:
+
+- `base_model_name_or_path = Qwen/Qwen4-35B-A3B`
+- `revision = null` — the adapter config does **not** pin an immutable base-model revision.
+- `peft_type = LORA`, `r = 16`, `lora_alpha = 32`, `lora_dropout = 0.0`
+- Target modules cover attention `q_proj/k_proj/v_proj/o_proj`, linear-attention `in_proj_qkv/in_proj_z/out_proj`, and shared-expert `gate_proj/up_proj/down_proj`.
+- `task_type = null`; the Hugging Face page itself displays a PEFT task-type configuration warning. This is a metadata/configuration caveat to preserve for any PEFT reproduction, not evidence that the llama.cpp GGUF adapter is invalid.
+
+### What remains unverified
+
+- The SHA-256 values above are publisher-hosted Xet metadata; we have not independently downloaded and recomputed them.
+- No GGUF header/tensor table has been parsed. The 32/32 tensor and `hc_*` BF16 statements remain OMP's published export-verification claims.
+- No Safetensors header has been parsed; the 31-tensor claim remains source/model-card evidence, not an independent key/shape/dtype audit.
+- The adapter's `revision: null` means the exact immutable base commit used for adapter training is not recoverable from `adapter_config.json` alone.
+- The actual main Q4_K_M model shards were not downloaded or hashed in this audit.
+
+### Source links
+
+- [MTP Q4_K_M Xet pointer and SHA-256](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-mtp-GGUF/blob/main/Qwen4-35B-A3B-omp-v3-mtp-Q4_K_M.gguf)
+- [LoRA GGUF Xet pointer and SHA-256](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-lora/blob/main/Qwen4-35B-A3B-omp-v3-lora-f16.gguf)
+- [PEFT Safetensors Xet pointer and SHA-256](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-lora/blob/main/adapter_model.safetensors)
+- [Adapter configuration](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-lora/blob/main/adapter_config.json)
+
+No payload was downloaded, no local hash was computed, and no conversion or runtime test was run.
