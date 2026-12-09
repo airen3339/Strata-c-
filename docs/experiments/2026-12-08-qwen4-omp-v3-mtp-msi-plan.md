@@ -312,3 +312,14 @@ Published: [LoRA exporter path audit](reports/lora-exporter-path-audit.md).
 
 
 **Correction (2026-12-09):** The previous note that the 30-pair discrepancy was unresolved is superseded. The original OMP-v3 repository's `tools/lora_adapters.py` and `docs/pipeline.md` identify the post-conversion `merge-qkv-gate` step. See [the pinned source-level audit](2026-12-09-omp-v3-binary-audit/reports/lora-exporter-path-audit.md).
+
+
+### Strata MTP packer contract audit (2026-12-09)
+
+Published: [MTP GGUF to Strata runtime contract](2026-12-09-omp-v3-binary-audit/reports/mtp-gguf-strata-contract.md). A source-level comparison found all tensor families required by `terminal/tools/qwen4_mtp_rt.py` in the published 32-tensor inventory. The packer derives the draft block from `block_count - nextn_predict_layers`; the audited inventory contains `blk.40.*`, but the first audit did not decode metadata values, so the exact arithmetic still needs the read-only preflight in `validate_mtp_gguf.py`.
+
+The GGUF and Safetensors packer routes have intentionally different norm handling: llama.cpp's Qwen4 exporter writes Gemma-style RMSNorm vectors with the `+1.0` correction already applied, and Strata's GGUF route writes them directly. The Safetensors route adds `norm_offset=1.0`. Do not apply the offset twice.
+
+The MTP GGUF contains three QSA indexer tensors, while Strata's GGUF packer does not emit them. This is not currently a blocker for the inspected runtime because `engine/src/core/mtp.cpp` uses dense attention for the drafter, does not read indexer state, and does not require indexer weights. The Safetensors packer has an optional indexer path for completeness.
+
+**Status:** static required-tensor mapping looks complete; metadata preflight, actual `rt/` conversion, packer tests, MSI runtime smoke, and output parity remain pending. No runtime/performance claim is made.
