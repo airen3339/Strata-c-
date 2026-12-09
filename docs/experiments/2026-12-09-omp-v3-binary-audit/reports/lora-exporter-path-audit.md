@@ -4,7 +4,7 @@ Date: 2026-12-09
 
 ## Executive result
 
-The 30-pair discrepancy between the PEFT Safetensors inventory (250 A/B pairs) and the published LoRA GGUF inventory (220 A/B pairs) is **not yet explained by the currently inspected upstream llama.cpp source**.
+**Resolved at the source/pipeline level.** The 30-pair discrepancy between the PEFT Safetensors inventory (250 A/B pairs) and the published LoRA GGUF inventory (220 A/B pairs) is explained by OMP-v3's explicit post-conversion `merge-qkv-gate` transformation. It is not a missing-weight defect and it is not performed by the generic llama.cpp LoRA converter.
 
 The GGUF inventory contains one `attn_qkv_gate` A/B pair per linear-attention block, while the Safetensors inventory contains separate `in_proj_qkv` and `in_proj_z` pairs. Their shapes are consistent with concatenation, but the current exporter path explicitly avoids the normal shared-input fusion for LoRA tensors.
 
@@ -50,3 +50,47 @@ Inspection of `engine/src/core/mtp.cpp` shows the drafter's own attention path i
 - MTP GGUF indexer omission: not a blocker for the inspected Strata MTP runtime path.
 - LoRA GGUF versus PEFT Safetensors: structural counts remain reconcilable in principle, but the 30-pair mapping is **unverified** and current llama.cpp master source does not establish it.
 - Do not merge the adapter, alter tensor names, or use this LoRA GGUF as a validated equivalent until the historical exporter path or a numerical comparison closes the gap.
+
+
+## Confirmed OMP-v3 post-conversion transformation
+
+The original OMP-v3 repository source provides the missing provenance:
+
+- [tools/lora_adapters.py](https://github.com/wolfiesch/omp-lora/blob/4db1d5a80d70f230c5a3c66ad59482e5dbfc2d16/tools/lora_adapters.py), commit `4db1d5a80d70f230c5a3c66ad59482e5dbfc2d16`.
+- [docs/pipeline.md](https://github.com/wolfiesch/omp-lora/blob/bac521d9cce5243e50172dace8892c5c4da703bb/docs/pipeline.md), commit `bac521d9cce5243e50172dace8892c5c4da703bb`, explicitly records the order: llama.cpp `convert_lora_to_gguf.py`, then `tools/lora_adapters.py merge-qkv-gate`.
+- The [published LoRA model card](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-lora) describes the GGUF as an F16 llama.cpp adapter with merged `attn_qkv_gate` tensors.
+
+### Exact matrix construction
+
+For each linear-attention block, the generic converter emits two independent LoRA updates:
+
+`ΔWq = Bq @ Aq` and `ΔWz = Bz @ Az`, each of rank `r=16`.
+
+The OMP utility creates one adapter for the base model's concatenated projection:
+
+- `Amerged = concat(Aq, Az, axis=0)`, producing rank `2r=32`.
+- `Bmerged` is block diagonal, with `Bq` in the upper-left block and `Bz` in the lower-right block.
+- It multiplies `Bmerged` by `2.0`.
+
+Thus:
+
+`Bmerged @ Amerged = [Bq @ Aq ; Bz @ Az]` before the scale correction.
+
+The correction is required because llama.cpp applies the adapter scale as `alpha / rank`: doubling the rank from 16 to 32 halves the scale, so doubling `Bmerged` preserves the original effective update at the same `adapter.lora.alpha`. The utility's docstring explicitly explains this scaling, and its implementation performs the concatenation, block-diagonal assembly and multiplication by 2.
+
+### Count reconciliation
+
+- PEFT Safetensors: 250 A/B pairs = 500 individual tensors.
+- Generic converter output before OMP fix-up: 250 pairs; the 30 linear-attention blocks have separate QKV and gate pairs.
+- OMP fix-up: each of those 30 pairs-of-pairs becomes one fused A/B pair. Four tensors become two per block, a reduction of 60 individual tensors overall.
+- Published LoRA GGUF: 220 A/B pairs = 440 individual tensors.
+
+This exactly explains the observed 500-to-440 tensor count. The audited published GGUF has `attn_qkv_gate` A shape `[2048, 32]` and B shape `[32, 12288]` in the audit's GGUF dimension convention, consistent with rank 32.
+
+### What is and is not proven
+
+**Proven by source and artifact structure:** the intended OMP transformation, the exact algebra, the scaling correction, the 30-block scope, the published tensor naming, and the 60-tensor count reduction.
+
+**Not yet independently recomputed from the two local binary files:** a per-layer numerical comparison of each published GGUF A/B pair against the result of applying the OMP utility to the raw converter output. That is a useful integrity check, but the discrepancy itself is no longer unresolved and should not be described as missing weights.
+
+The earlier generic-converter-only conclusion is superseded by this section.
