@@ -347,7 +347,8 @@ A review of the current upstream `main` baseline (the PR base commit, `3c18849d1
 - Published GGUF metadata/tensor preflight: PASS on MSI; the read-only preflight derived trunk block 40 from `block_count=41` and `nextn_predict_layers=1`, and checked the expected Qwen4 MTP metadata and tensor inventory.
 - Existing `test_qwen4_mtp_rt.py` suite: 3/3 PASS on MSI for the pre-existing synthetic Q8_0 fixtures.
 - Mixed Q4_K gate/up + Q6_K down native fixture: committed, statically reviewed, **not executed**.
-- GitHub Actions for PR head `3e86eeb88b273f50ccc8bd372c148b82a650bed1`: Docs, Title area and Checks all report `action_required`; the latest-attempt job lists are empty. No CI pass is claimed. The existing `scripts-test.yml` workflow does not execute this Python MTP test.
+- GitHub Actions for PR head `a82320bb28bf5de17b12ed3c35a13d18479395f7`: Docs, Title area and Checks all report `action_required`; no jobs have started. No CI pass is claimed.
+- **CI routing clarification (2026-12-09):** the earlier statement that the Python MTP test was not covered by the active PR checks was incorrect. `.github/workflows/check.yml` is triggered by changes under `terminal/tools/**` and includes a `Python terminal/tools/` matrix job running `python tools/check --only py-tools`. `tools/check` defines `py-tools` as `pytest terminal/tools/test_*.py`, which includes `terminal/tools/test_qwen4_mtp_rt.py`. The separate `scripts-test.yml` workflow is indeed limited to the Node intake/reopen scripts, but it is not the relevant test workflow here. Once the maintainer approves the pending PR Actions runs, the Checks workflow should execute the new mixed-format fixture as part of the Python tools suite; no additional workflow is needed for this test.
 - Real OMP-v3 conversion, runtime loading, GPU memory, output parity, acceptance and performance: not run.
 
 ### Questions for the Strata maintainer
@@ -367,3 +368,16 @@ Our intended approach is conservative and additive: no change to Strata defaults
 - [GSQ-RCO community benchmark report](https://github.com/Niko1221/Strata/blob/main/docs/bench-results/2026-12-06-community-r9700-qwen4-35b-a3b-ista-gsq-rco/README.md)
 
 No new runtime conversion or MSI inference was performed for this checkpoint.
+
+
+### CI coverage correction (2026-12-09)
+
+The relevant PR CI path has now been checked directly rather than inferred from `scripts-test.yml`:
+
+- `.github/workflows/check.yml` has a `pull_request.paths` entry for `terminal/tools/**`; this PR changes `terminal/tools/test_qwen4_mtp_rt.py`, so it matches the trigger.
+- The workflow's Linux and Windows matrices both contain a `Python terminal/tools/` job, and macOS also has the same job as non-blocking/continue-on-error.
+- Each job installs the pinned terminal requirements and runs `python tools/check --only py-tools`.
+- `tools/check` defines `py-tools` as `pytest terminal/tools/test_*.py`; therefore the new `test_qwen4_mtp_rt.py` fixture is in the test selection.
+- The PR's Checks workflow run is currently `action_required`, with no jobs started. The correct next step is maintainer approval of the existing run, not adding another workflow.
+
+This corrects the earlier note that implied no current workflow covered the Python test. No test execution or PASS is claimed until the Checks workflow actually runs.
