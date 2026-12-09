@@ -213,3 +213,36 @@ The discussion also includes 1M-context/V100 reports where existing spill/snapsh
 Do not duplicate #8512's snapshot format, deployment manifest, conversation lifecycle, or current async restore pipeline. First ask maintainers whether an independent live KV-block residency interface is wanted, and whether it can reuse any tested low-level file-I/O utilities from #8512 without sharing its snapshot semantics.
 
 Any future implementation should explicitly compare against #8512 and demonstrate a capability it does not provide: bounded per-block movement during an active attention workload, without requiring the full conversation snapshot to be materialized in host RAM. If the engine's intended design is instead to extend #8512 for this use case, this proposal should be closed in favor of that integration path.
+
+## 13. Existing KV residency and SSD code audit (2026-12-09)
+
+A source review of upstream `main` changes the implementation question: Strata already has a live QSA KV-residency path, and the Inkling CUDA tree contains a separate three-tier KV manager. Neither should be ignored or reimplemented without maintainer direction.
+
+### 13.1 General QSA KV streaming: existing VRAM/pinned-RAM path
+
+[`engine/include/strata/kernels/kv_stream.hpp`](https://github.com/Niko1221/Strata/blob/main/engine/include/strata/kernels/kv_stream.hpp) defines `KvHostPools`, `KvStreamMap`, `kv_stream_resolve` and grouped resolution. Its documented path keeps authoritative QSA K/V in device-mapped pinned host memory, with a bounded VRAM page pool and a logical-block-to-slot residency map. Missing selected blocks are claimed, a CLOCK victim is chosen, and a copy kernel stages the missing blocks before attention. The QSA reader continues to use the page table.
+
+The active CUDA call path is visible in [`engine/src/core/layer.cpp`](https://github.com/Niko1221/Strata/blob/main/engine/src/core/layer.cpp) and [`engine/src/kernels/cuda/kv_stream.cu`](https://github.com/Niko1221/Strata/blob/main/engine/src/kernels/cuda/kv_stream.cu). This is the closest existing integration boundary for #8643: it already resolves selected QSA blocks from pinned host memory into VRAM. It is not, by itself, an NVMe-backed store; its authoritative host copy remains resident in pinned RAM.
+
+### 13.2 Inkling-specific three-tier KV manager: present, integration unconfirmed
+
+[`engine/src/inkling2/cuda/ink_elastic_kv_ssd.cuh`](https://github.com/Niko1221/Strata/blob/main/engine/src/inkling2/cuda/ink_elastic_kv_ssd.cuh) contains an `InkElasticKvSsd` manager with a VRAM / mapped-host-RAM / NVMe partition, 2,048-token pages, bounded mapped staging buffers, per-page written state, a background read thread, and direct-I/O with buffered fallback. Its attention kernels and storage layout are specialized to Inkling-2's eight global visits and its `InkKvVisitDesc` representation; this is not a generic QSA block backend.
+
+The header is included by [`engine/src/inkling2/cuda/ink_runner.cuh`](https://github.com/Niko1221/Strata/blob/main/engine/src/inkling2/cuda/ink_runner.cuh). However, a repository-wide symbol search on the reviewed `main` revision found the `InkElasticKvSsd` declaration and its own methods, but no external instantiation or calls to its `plan` / `ensure_cap` lifecycle. This is **unconfirmed static analysis**, not a runtime finding: treat the class as an existing prototype whose runtime integration and validation need maintainer confirmation. The `STRATA_INK_ELASTIC_1M` switch is also referenced by `ink_cuda_backend.cu` for KV dtype policy, which alone does not establish that the SSD manager is active.
+
+### 13.3 Keep expert ColdStore separate
+
+[`engine/src/inkling2/ink_cold_store.hpp`](https://github.com/Niko1221/Strata/blob/main/engine/src/inkling2/ink_cold_store.hpp) is an expert-weight ColdStore: its descriptors and callbacks stream expert bodies/projections from model files. It is not the owner of attention KV blocks. Reusing its generic scheduler or direct-file utilities would require a separately reviewed lifetime, pinning, cancellation and completion contract; its expert descriptors and eviction policy must not become KV metadata.
+
+### 13.4 Revised integration questions for #8664 / #8643
+
+Before proposing a new directory, cache or scheduler, maintainers should clarify:
+
+1. Is the intended general path an extension of `KvStreamMap` / `KvHostPools` for sparse QSA selections, with NVMe as a backing source and pinned RAM as bounded staging?
+2. Is `InkElasticKvSsd` an active Inkling implementation, an unfinished prototype, or a candidate to finish independently? What parity and hardware evidence exists?
+3. Should #8664 cover only the QSA selected-block path first, or a model-neutral KV tiering contract across different attention layouts?
+4. Which pieces, if any, of the existing file-I/O scheduler can be shared without importing expert ColdStore semantics?
+
+The proposal therefore no longer assumes that Strata needs a new `KVBlockDirectory` or a fresh VRAM/RAM cache. The existing QSA page table may already provide the logical-to-physical residency mapping for its supported path. Any NVMe extension should first demonstrate the smallest missing contract and preserve the resident and pinned-RAM paths as correctness fallbacks.
+
+**Validation status:** source inspection and GitHub symbol search only. No build, test, runtime activation, SSD read/write, or hardware parity check was performed. The call-site finding above remains unconfirmed static analysis until checked by maintainers or a build/runtime trace.
