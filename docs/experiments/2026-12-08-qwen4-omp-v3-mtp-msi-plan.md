@@ -329,7 +329,7 @@ The MTP GGUF contains three QSA indexer tensors, while Strata's GGUF packer does
 
 Added `test_native_mixed_q4k_q6k_experts_exact_bytes_and_metadata` to `terminal/tools/test_qwen4_mtp_rt.py`. The fixture uses a valid 256-wide K-quant geometry and injects synthetic raw Q4_K gate/up and Q6_K down tensor blocks into the packer's reader. It checks the native type IDs, `experts.txt` metadata, computed per-expert and total payload sizes, and byte-for-byte preservation of each `[gate | up | down]` expert segment.
 
-The fixture is committed on this PR branch, but it has **not yet been executed**. The repository's current `scripts-test.yml` workflow only runs Node intake/reopen script tests and does not cover this Python MTP test. Therefore no PASS is claimed. Next validation is to run the focused Python test in an environment with the repository's pinned GGUF/NumPy dependencies, then run the full `test_qwen4_mtp_rt.py` suite. A real OMP-v3 conversion and CUDA loader smoke remain separate gates.
+The fixture is committed on this PR branch, but it has **not yet been executed**. The relevant `.github/workflows/check.yml` workflow includes the `py-tools` suite, which selects `terminal/tools/test_*.py` and therefore includes this MTP test. The separate `scripts-test.yml` workflow only covers Node intake/reopen scripts and is not the relevant workflow. The Checks run is currently awaiting maintainer approval (`action_required`), so no PASS is claimed. Once approved, the existing Checks workflow should execute this test; no additional workflow is required. A real OMP-v3 conversion and CUDA loader smoke remain separate gates.
 
 
 ## Maintainer alignment checkpoint (2026-12-09): existing GSQ-RCO MTP changes the scope
@@ -347,7 +347,7 @@ A review of the current upstream `main` baseline (the PR base commit, `3c18849d1
 - Published GGUF metadata/tensor preflight: PASS on MSI; the read-only preflight derived trunk block 40 from `block_count=41` and `nextn_predict_layers=1`, and checked the expected Qwen4 MTP metadata and tensor inventory.
 - Existing `test_qwen4_mtp_rt.py` suite: 3/3 PASS on MSI for the pre-existing synthetic Q8_0 fixtures.
 - Mixed Q4_K gate/up + Q6_K down native fixture: committed, statically reviewed, **not executed**.
-- GitHub Actions for PR head `a82320bb28bf5de17b12ed3c35a13d18479395f7`: Docs, Title area and Checks all report `action_required`; no jobs have started. No CI pass is claimed.
+- Latest GitHub Actions for PR head `e708df1d61c838eb5cccbd2988082638e323db25`: Docs run `48200030877` and Checks run `48200030819` both report `action_required`; jobs have not started. No CI pass is claimed.
 - **CI routing clarification (2026-12-09):** the earlier statement that the Python MTP test was not covered by the active PR checks was incorrect. `.github/workflows/check.yml` is triggered by changes under `terminal/tools/**` and includes a `Python terminal/tools/` matrix job running `python tools/check --only py-tools`. `tools/check` defines `py-tools` as `pytest terminal/tools/test_*.py`, which includes `terminal/tools/test_qwen4_mtp_rt.py`. The separate `scripts-test.yml` workflow is indeed limited to the Node intake/reopen scripts, but it is not the relevant test workflow here. Once the maintainer approves the pending PR Actions runs, the Checks workflow should execute the new mixed-format fixture as part of the Python tools suite; no additional workflow is needed for this test.
 - Real OMP-v3 conversion, runtime loading, GPU memory, output parity, acceptance and performance: not run.
 
