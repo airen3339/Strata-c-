@@ -68,7 +68,7 @@ Run it in the existing audit venv on the MSI:
 
 ```bash
 RUN="$HOME/omp-v3-binary-audit"
-curl -fsSL "https://raw.githubusercontent.com/robertosantosx2/Strata/docs/qwen4-omp-mtp-msi-experiment-2026-12-08/docs/experiments/2026-12-09-omp-v3-binary-audit/validate_mtp_gguf.py" -o "$RUN/validate_mtp_gguf.py"
+curl -fsSL "https://raw.githubusercontent.com/robertosantosx2/Strata/9ea936b9c4e14e35336b232387991922881a58d2/docs/experiments/2026-12-09-omp-v3-binary-audit/validate_mtp_gguf.py" -o "$RUN/validate_mtp_gguf.py"
 cd "$RUN"
 . .venv/bin/activate
 python validate_mtp_gguf.py
