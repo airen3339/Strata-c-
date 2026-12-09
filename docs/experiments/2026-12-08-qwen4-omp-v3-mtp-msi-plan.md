@@ -272,7 +272,7 @@ The initial literal-name comparison returned zero common names because PEFT Safe
 
 The Safetensors header contains 250 A/B module pairs across 40 layers: ten attention layers with seven module pairs each, and 30 linear-attention layers with six pairs each. The GGUF contains 220 A/B pairs: the same ten attention layers with seven pairs each, and the 30 linear-attention layers with five pairs each.
 
-The exact 30-pair difference is consistent with the GGUF export fusing `linear_attn.in_proj_qkv` and `linear_attn.in_proj_z` into one rank-32 `attn_qkv_gate` pair, while mapping `linear_attn.out_proj` to `ssm_out`. The fused GGUF A/B shapes support this interpretation. This is a shape/count-consistent mapping, not yet a numerical equivalence proof; the precise exporter mapping and fusion order still need source confirmation or numerical reconstruction.
+The exact 30-pair difference initially appeared consistent with the GGUF export fusing `linear_attn.in_proj_qkv` and `linear_attn.in_proj_z` into one rank-32 `attn_qkv_gate` pair, while mapping `linear_attn.out_proj` to `ssm_out`. The shapes support that hypothesis, but it is **not confirmed**: the currently inspected llama.cpp master implementation explicitly bypasses shared-input fusion for `LoraTorchTensor` objects. Until the historical exporter revision or numerical reconstruction is available, treat the 30-pair mapping as unresolved.
 
 ### MTP GGUF inventory observed
 
@@ -287,7 +287,7 @@ This inventory is consistent with the intended Qwen4 MTP artifact family. Howeve
 - Recomputed all three SHA-256 values locally; they match the published values.
 - Parsed the GGUF tensor tables: 32 MTP tensors and 440 LoRA tensors.
 - Parsed the Safetensors header: 500 adapter tensor entries.
-- Reconciled the 60-entry raw count difference as 30 likely fused linear-attention adapter pairs, supported by layer distribution and shapes.
+- Established a layer/shape/count pattern consistent with 30 fused linear-attention adapter pairs, but subsequent exporter-source inspection showed that current llama.cpp master bypasses this fusion for LoRA tensors; historical exporter provenance and numerical equivalence remain unresolved.
 - Published audit scripts and reports in this PR branch.
 
 **Still not run / not established**
@@ -299,3 +299,13 @@ This inventory is consistent with the intended Qwen4 MTP artifact family. Howeve
 - MSI inference, GPU runtime, A/B/A, acceptance, throughput, output parity, memory and thermal measurements.
 
 The MTP head remains a matched drafter for the OMP-v3 adapted trunk, not for the existing GSQ-RCO IQ3_XXS trunk. No inference compatibility or performance claim is made.
+
+
+### Follow-up source audit (2026-12-09)
+
+Published: [LoRA exporter path audit](reports/lora-exporter-path-audit.md).
+
+- The inspected llama.cpp source revisions are pinned by blob SHA in the addendum. The Qwen4 model class defines the shared-input merge from `ATTN_QKV` + `ATTN_GATE` to `ATTN_QKV_GATE`, but `_merge_shared_input()` bypasses that merge when the data object exposes `get_lora_A_B()`. The generic LoRA converter uses `LoraTorchTensor`, so the current source does not prove that the published GGUF's 30-pair difference was produced by this fusion.
+- The exact historical exporter revision used for the published OMP-v3 GGUF is not yet known. Do not claim the 30 pairs are numerically equivalent or missing.
+- The MTP GGUF includes three `blk.40.indexer.*` tensors. Strata's GGUF packer does not emit them, but `engine/src/core/mtp.cpp` explicitly documents the drafter attention as dense attention with no indexer state read, and does not list indexer weights as required. Their absence from `dense.bin` is not currently a blocker for this runtime path.
+- No conversion or MSI runtime validation has been run.
