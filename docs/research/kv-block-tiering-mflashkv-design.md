@@ -288,3 +288,35 @@ The first implementation should not be described as solving RAM pressure unless 
 This also affects the append path: today's CUDA append kernels can mirror KV directly into mapped host memory. NVMe-authoritative operation needs a bounded asynchronous write path for newly generated KV, with explicit back-pressure and ordering so no attention request can observe a block before its write/read lifecycle is valid. CUDA graph capture constraints must be respected: host-side file I/O cannot simply be inserted as an uncaptured side effect into the existing captured layer sequence.
 
 All of the above is static source analysis, not a claim that the proposed state machine has been implemented or benchmarked.
+
+
+## 15. CUDA Graph boundary: selected QSA block IDs are produced inside the captured graph
+
+The call order in `engine/src/core/layer.cpp` makes the host-I/O boundary more restrictive than simply placing a file reader before `kv_stream_resolve`:
+
+- QSA computes the indexer scores and selected block IDs on the GPU (`qsa_block_topk` or `topk_512_step`).
+- Immediately afterwards, the same layer calls `qsa_kv_resolve(..., b.ids, ..., stream)`, which launches `kv_stream_resolve`'s resolve and copy kernels.
+- The complete layer path is captured into a CUDA graph by `session_capture` in `engine/src/core/session.cpp`; the graph is then replayed for inference.
+
+Therefore, the selected IDs needed for an NVMe read are normally produced inside the graph, while ordinary OS file I/O must run on the host outside the captured GPU graph. A design that assumes the CPU can inspect the just-produced IDs and complete a disk read between the selection and copy nodes of the existing graph is not implementable without changing that execution boundary. This is a key integration constraint, not merely an I/O implementation detail.
+
+Viable designs to evaluate with #8643 include:
+
+1. **Split graph at the selection boundary:** graph A computes selection IDs; a host-visible completion/readback boundary submits NVMe reads into bounded pinned staging; graph B performs residency publication/copy and attention. This is conceptually direct and preserves exact selected IDs, but introduces a synchronization/host round trip whose latency must be measured.
+2. **Lookahead prefetch:** use #8643's earlier indexer/lookahead opportunity to predict or expose future block IDs early enough for an asynchronous host I/O worker. Keep the existing graph path as the hit/fallback route. The design must define what happens when lookahead is late or wrong; attention must never consume an incomplete block.
+3. **Host-driven request queue with graph segmentation:** a graph segment publishes misses into a bounded mapped request queue and completes; the host worker services requests and signals readiness; a subsequent graph segment consumes only completed staging entries. This makes back-pressure and cancellation explicit, but also requires a split execution protocol.
+
+The append/write direction has the symmetric ordering constraint. Current append kernels write the authoritative mapped host copy from within the captured graph. An NVMe writer must not read a block until the GPU append has completed. It needs a completion event or graph boundary, a stable staging/source lifetime, and bounded write-queue admission. A host worker must not race a still-running append kernel or a subsequent overwrite/reuse of the same block.
+
+**Required invariants for any implementation:**
+
+- A block is not advertised as NVMe-backed until its complete write has succeeded.
+- A block is not advertised as host-staged until the complete read has succeeded and the request generation still matches.
+- A VRAM page-table entry is not consumed by attention until its destination slot has been filled on the same correctly ordered stream.
+- A staging slot is not reused until both its I/O operation and every GPU consumer have completed.
+- Queue saturation applies back-pressure or a safe resident-RAM fallback; it never exposes partial data or silently overcommits pinned memory.
+- Graph capture/replay must use stable addresses and explicit graph segmentation or a proven graph-compatible handoff; blocking file I/O is not inserted into a captured graph.
+
+The existing `kv_stream_parity.cpp` compares streamed attention with the fully resident path for F16, INT8, Q4 and K8V4 formats, including map consistency and ring restore. That is a useful baseline, but it does not exercise host I/O, graph segmentation, stale completions, cancellation, short reads/writes, queue saturation or staging reuse. Those need dedicated deterministic tests before hardware benchmarks.
+
+This section is based on static source inspection of `layer.cpp`, `session.cpp`, `kv_stream.cu`, `kv_q8.cu`, `kv_stream.hpp` and `kv_stream_parity.cpp`. No runtime behavior, synchronization cost, or performance improvement is claimed.
