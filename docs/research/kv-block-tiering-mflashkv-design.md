@@ -248,3 +248,24 @@ Before proposing a new directory, cache or scheduler, maintainers should clarify
 The proposal therefore no longer assumes that Strata needs a new `KVBlockDirectory` or a fresh VRAM/RAM cache. The existing QSA page table may already provide the logical-to-physical residency mapping for its supported path. Any NVMe extension should first demonstrate the smallest missing contract and preserve the resident and pinned-RAM paths as correctness fallbacks.
 
 **Validation status:** source inspection and GitHub symbol search only. No build, test, runtime activation, SSD read/write, or hardware parity check was performed. The call-site finding above remains unconfirmed static analysis until checked by maintainers or a build/runtime trace.
+
+
+## 13. QSA's current host-memory contract and the NVMe integration boundary
+
+The current QSA streaming interface makes the integration constraint more precise than a generic “NVMe source behind `KvHostPools`” description:
+
+- `KvHostPools` is explicitly an authoritative, device-mapped pinned-host copy in identity block layout. Its pointers are consumed by the CUDA streaming implementation, not abstract file handles.
+- `kv_stream_resolve` selects misses and updates the VRAM residency map. The subsequent `copy_kernel` reads each missing block directly from the host pointers and writes the selected VRAM slot. The copy kernel dereferences the host address on the GPU; it does not submit storage I/O.
+- The append path keeps this host copy authoritative, so the existing reader and residency-map contract can remain unchanged only if a requested block is already materialized in a valid host staging address before the GPU copy runs.
+
+This means an NVMe tier cannot safely be implemented by replacing `KvHostPools` pointers with file-backed or pageable addresses. The missing boundary is a host-side asynchronous materialization stage:
+
+1. Resolve selected logical block IDs and reserve bounded staging slots.
+2. Submit OS-managed file reads into pinned/device-mapped staging buffers; track each request with a generation, block ID, byte range and completion state.
+3. Do not publish a staging slot as readable until the full block read has completed and its generation still matches the request.
+4. Enqueue the existing host-to-VRAM residency copy only for completed blocks; preserve the current page-table publication and reader ordering guarantees.
+5. Release/recycle staging slots only after the consuming GPU work has completed. Cancellation, stale completions, short reads, I/O errors, queue saturation and request teardown must not expose partially initialized KV.
+
+The precise integration design remains open. One option is to keep `KvHostPools` as the pinned staging boundary and introduce a host-side NVMe block provider before `kv_stream_resolve`/the copy launch. Another is to generalize the resolver into a two-stage asynchronous state machine that separates block selection, storage materialization and VRAM publication. The latter is a larger refactor and should not be assumed necessary before maintainers confirm the desired scope.
+
+The source audit is static. It establishes the current pointer and kernel data flow, not NVMe runtime correctness, overlap, throughput, or support across CUDA/HIP/SYCL/Metal backends. Existing parity tests for `kv_stream_resolve` provide a useful correctness anchor, but new tests must cover the storage-materialization state machine and compare final attention outputs against the fully resident path.
