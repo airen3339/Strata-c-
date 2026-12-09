@@ -387,12 +387,12 @@ This corrects the earlier note that implied no current workflow covered the Pyth
 
 A further upstream review found that the external-sidecar plumbing is already proposed in the active consolidated PR **[#8860](https://github.com/Niko1221/Strata/pull/8860)**, rather than being absent from the project roadmap:
 
-- PR #8737, which originally carried the opt-in sidecar work, was closed as superseded by #8860. The #8860 branch is `zacharyblasczyk/Strata` at `28fc7978f6be232c9d62e342c4641b941eeaccdb`, based on upstream `main` `3c18849d1ec6a9d737c05a691b0f339f502da6e5`. It is open and not merged.
+- The original user request is tracked in [issue #8644](https://github.com/Niko1221/Strata/issues/8644): allow users to select an updated/custom Qwen4 MTP source between releases. PR #8737, which carried the opt-in implementation, was closed as superseded by [#8860](https://github.com/Niko1221/Strata/pull/8860). The #8860 branch is `zacharyblasczyk/Strata` at `28fc7978f6be232c9d62e342c4641b941eeaccdb`, based on upstream `main` `3c18849d1ec6a9d737c05a691b0f339f502da6e5`. It is open and not merged.
 - On that branch, `terminal/strata_control/qwen4_family.py` defines `--mtp-sidecar` / `STRATA_QWEN4_MTP_SIDECAR`, accepts `rt`, `gguf`, `safetensors`, and `.strata` inputs, and validates standalone GGUF magic.
 - The GGUF path is explicitly packed with `tools/qwen4_mtp_rt.py --gguf <path> --out <runtime> --experts native`; the Safetensors path uses `--experts q8_0`. The runtime folder is kept separate as `mtp-rt-sidecar`, and the selected sidecar is protected from automatic refresh.
 - The branch's `docs/QWEN4_35B.md` describes this as an opt-in, between-release path. This is proposed branch functionality, not a claim that the current `main` or released package already contains the override.
 
-**Impact on our proposal:** the useful contribution from #8891 is now more specifically an artifact/packer compatibility validation for the OMP-v3 GGUF against the external-GGUF-sidecar route already proposed in #8860. We should avoid duplicating the sidecar CLI/config/refresh implementation. If the maintainers want this work, the natural integration target is the #8860 sidecar path (or a follow-up based on it), with our Q4_K/Q6_K test and OMP-specific evidence added as a focused validation layer.
+**Impact on our proposal:** the useful contribution from #8891 is now more specifically an artifact/packer compatibility validation for the OMP-v3 GGUF against the external-GGUF-sidecar route already proposed in #8860. The existing #8860 sidecar tests cover selection/validation/refresh protection; our mixed Q4_K/Q6_K fixture addresses a separate gap in the native GGUF packer's byte layout and metadata for this exact OMP artifact format. We should avoid duplicating the sidecar CLI/config/refresh implementation. If the maintainers want this work, the natural integration target is the #8860 sidecar path (or a follow-up based on it), with our Q4_K/Q6_K test and OMP-specific evidence added as a focused validation layer.
 
 **Maintainer question refined:** would the maintainers like us to validate the OMP-v3 artifact specifically against the proposed #8860 `--mtp-sidecar` GGUF path, and provide a test/evidence commit for that stack, or should we keep #8891 documentation-only until #8860 lands?
 
@@ -404,3 +404,6 @@ A further upstream review found that the external-sidecar plumbing is already pr
 - [#8860 branch: explicit sidecar documentation](https://github.com/zacharyblasczyk/Strata/blob/28fc7978f6be232c9d62e342c4641b941eeaccdb/docs/QWEN4_35B.md)
 
 No code from #8860 has been copied into this PR, and no new runtime test or MSI inference was performed.
+
+
+**Roadmap signal:** issue #8644 and the active #8860 stack are evidence that user-selectable MTP sidecars are already within the project's current work. That makes an artifact-specific OMP-v3 compatibility test plausibly aligned with the direction underway. It is not yet a maintainer endorsement: no maintainer response to our alignment question on #8891 has been observed.
