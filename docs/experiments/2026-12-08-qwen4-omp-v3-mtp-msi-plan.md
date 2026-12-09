@@ -1,6 +1,6 @@
 # Qwen4 OMP-v3 MTP on the MSI: reproducible compatibility and A/B plan
 
-**Status:** experiment plan only. No model files were downloaded and no MSI run is claimed.
+**Status:** artifact audit completed for the published MTP GGUF, LoRA GGUF and PEFT Safetensors files; conversion and runtime compatibility remain unverified. No MSI inference run is claimed.
 
 ## Goal
 
@@ -247,3 +247,55 @@ The published `adapter_config.json` is visible in the Hugging Face file viewer. 
 - [Adapter configuration](https://huggingface.co/wolfiesch/Qwen4-35B-A3B-omp-v3-lora/blob/main/adapter_config.json)
 
 No payload was downloaded, no local hash was computed, and no conversion or runtime test was run.
+
+
+## Binary artifact audit results (2026-12-09)
+
+The three published files were downloaded to the MSI for offline structural inspection. SHA-256 was recomputed locally and matches the published Hugging Face values for all three artifacts:
+
+| Artifact | Local size (bytes) | Tensor entries | SHA-256 |
+| --- | ---: | ---: | --- |
+| MTP Q4_K_M GGUF | 1,288,912,480 | 32 | `c1f90c14b954a746172700ebc79185dbf86e5bc5e32dceca9744a6dd7b4bdfeb` |
+| LoRA F16 GGUF | 50,167,424 | 440 | `be8617a284b66a6ffbc9ddb370505af55902d5b25a7fd860abfdbda21024de16` |
+| PEFT adapter Safetensors | 76,800,000 (reported file size) | 500 | `e90db3faf59d24b3ec7c3433565d5aa57d094ef824d2ad34aafeed8246cf66f4` |
+
+The audit artifacts and scripts are committed in the PR branch:
+
+- [Binary audit report](2026-12-09-omp-v3-binary-audit/reports/binary-audit.md)
+- [Machine-readable binary inventory](2026-12-09-omp-v3-binary-audit/reports/binary-audit.json)
+- [Raw literal-name comparison](2026-12-09-omp-v3-binary-audit/reports/tensor-comparison.md)
+- [LoRA semantic mapping analysis](2026-12-09-omp-v3-binary-audit/reports/lora-semantic-mapping.md)
+
+### Important correction: LoRA tensor-count reconciliation
+
+The initial literal-name comparison returned zero common names because PEFT Safetensors and GGUF use different naming conventions. This is not evidence of missing adapter weights.
+
+The Safetensors header contains 250 A/B module pairs across 40 layers: ten attention layers with seven module pairs each, and 30 linear-attention layers with six pairs each. The GGUF contains 220 A/B pairs: the same ten attention layers with seven pairs each, and the 30 linear-attention layers with five pairs each.
+
+The exact 30-pair difference is consistent with the GGUF export fusing `linear_attn.in_proj_qkv` and `linear_attn.in_proj_z` into one rank-32 `attn_qkv_gate` pair, while mapping `linear_attn.out_proj` to `ssm_out`. The fused GGUF A/B shapes support this interpretation. This is a shape/count-consistent mapping, not yet a numerical equivalence proof; the precise exporter mapping and fusion order still need source confirmation or numerical reconstruction.
+
+### MTP GGUF inventory observed
+
+The MTP GGUF contains 32 tensors: 30 tensors under `blk.40.*`, plus `token_embd.weight` and `output.weight`. The block includes Q/K/V/O projections, Q/K norms, routed and shared-expert weights, hyper-connection tensors, QSA indexer tensors, and the `nextn.*` head tensors.
+
+This inventory is consistent with the intended Qwen4 MTP artifact family. However, the current audit script records GGUF metadata field names and types, but not their decoded values. Therefore the exact `general.architecture`, `block_count`, `nextn_predict_layers`, and geometry values have **not** yet been independently verified from the report. The next audit iteration must preserve `field.contents()` values and compare all expected dimensions against the converter before any conversion attempt.
+
+### Updated validation status
+
+**Passed**
+- Downloaded the three published artifacts to the MSI.
+- Recomputed all three SHA-256 values locally; they match the published values.
+- Parsed the GGUF tensor tables: 32 MTP tensors and 440 LoRA tensors.
+- Parsed the Safetensors header: 500 adapter tensor entries.
+- Reconciled the 60-entry raw count difference as 30 likely fused linear-attention adapter pairs, supported by layer distribution and shapes.
+- Published audit scripts and reports in this PR branch.
+
+**Still not run / not established**
+- Exact GGUF metadata values and complete converter geometry validation.
+- Numerical equivalence of fused LoRA A/B tensors.
+- Actual OMP RMSNorm source values versus Strata's `norm_offset=1.0`.
+- MTP conversion through Strata's packer and its converter tests.
+- PEFT LoRA loading or merging in Strata.
+- MSI inference, GPU runtime, A/B/A, acceptance, throughput, output parity, memory and thermal measurements.
+
+The MTP head remains a matched drafter for the OMP-v3 adapted trunk, not for the existing GSQ-RCO IQ3_XXS trunk. No inference compatibility or performance claim is made.
