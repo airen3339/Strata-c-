@@ -269,3 +269,22 @@ This means an NVMe tier cannot safely be implemented by replacing `KvHostPools` 
 The precise integration design remains open. One option is to keep `KvHostPools` as the pinned staging boundary and introduce a host-side NVMe block provider before `kv_stream_resolve`/the copy launch. Another is to generalize the resolver into a two-stage asynchronous state machine that separates block selection, storage materialization and VRAM publication. The latter is a larger refactor and should not be assumed necessary before maintainers confirm the desired scope.
 
 The source audit is static. It establishes the current pointer and kernel data flow, not NVMe runtime correctness, overlap, throughput, or support across CUDA/HIP/SYCL/Metal backends. Existing parity tests for `kv_stream_resolve` provide a useful correctness anchor, but new tests must cover the storage-materialization state machine and compare final attention outputs against the fully resident path.
+
+
+## 14. Critical RAM-budget constraint: the current QSA host copy is full-size and authoritative
+
+A further audit of `engine/src/core/layer.cpp` shows that the existing QSA pinned-host path is not a small staging cache. When `--kv-resident` is enabled, state initialization allocates a host buffer sized for every KV page in the layer (lines 931-953), maps it for device access, and lays out `KvHostPools` over the entire allocation. The source comments explicitly describe it as the authoritative K/V copy of every cell. Each append path mirrors newly generated K/V into that host copy (lines 1241-1261), and `qsa_kv_resolve` later resolves selected blocks before attention reads them.
+
+Therefore, merely adding an NVMe read provider that fills a bounded pinned staging pool before the existing host-to-VRAM copy would improve storage-source flexibility but would **not** solve the principal RAM-capacity problem: the full-size pinned host KV allocation would remain resident. It could also duplicate data in RAM if staging is layered on top without changing ownership.
+
+A genuine NVMe tier for memory-constrained sessions needs an explicit change to the authoritative-copy contract. The design must choose and validate one of these models:
+
+1. **NVMe-authoritative + bounded pinned staging (the actual tiered design):** append newly produced KV blocks to a durable/session-scoped NVMe block store, retain only a bounded set of pinned host staging slots, and fetch selected blocks into those slots before the existing VRAM copy. This requires safe asynchronous write completion before a block is evicted from host memory, plus block metadata, recovery/error handling and session cleanup. The storage format must be scoped to active-session KV, not duplicated conversation snapshot semantics from #8512.
+2. **Hybrid hot-host + NVMe backing:** retain a bounded or configurable hot subset in pinned RAM, write all blocks to NVMe, and use NVMe as the source for cold misses. This can reduce pinned RAM while retaining locality, but requires explicit coherence and eviction rules.
+3. **NVMe spill only under pressure:** preserve the current full host copy by default and opt into moving selected cold blocks to NVMe when a RAM budget is reached. This is less invasive initially but only saves RAM after a real demotion from the authoritative host copy; the resolver must distinguish resident host blocks from NVMe-only blocks.
+
+The first implementation should not be described as solving RAM pressure unless the full per-layer host allocation is actually reduced or made optional. A staging-only prototype is still useful for validating asynchronous I/O and lifetime rules, but it is an intermediate milestone, not the finished three-tier capacity feature.
+
+This also affects the append path: today's CUDA append kernels can mirror KV directly into mapped host memory. NVMe-authoritative operation needs a bounded asynchronous write path for newly generated KV, with explicit back-pressure and ordering so no attention request can observe a block before its write/read lifecycle is valid. CUDA graph capture constraints must be respected: host-side file I/O cannot simply be inserted as an uncaptured side effect into the existing captured layer sequence.
+
+All of the above is static source analysis, not a claim that the proposed state machine has been implemented or benchmarked.
