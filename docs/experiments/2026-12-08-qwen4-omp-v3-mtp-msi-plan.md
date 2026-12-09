@@ -347,7 +347,7 @@ A review of the current upstream `main` baseline (the PR base commit, `3c18849d1
 - Published GGUF metadata/tensor preflight: PASS on MSI; the read-only preflight derived trunk block 40 from `block_count=41` and `nextn_predict_layers=1`, and checked the expected Qwen4 MTP metadata and tensor inventory.
 - Existing `test_qwen4_mtp_rt.py` suite: 3/3 PASS on MSI for the pre-existing synthetic Q8_0 fixtures.
 - Mixed Q4_K gate/up + Q6_K down native fixture: committed, statically reviewed, **not executed**.
-- Latest GitHub Actions for PR head `e708df1d61c838eb5cccbd2988082638e323db25`: Docs run `48200030877` and Checks run `48200030819` both report `action_required`; jobs have not started. No CI pass is claimed.
+- Latest GitHub Actions for PR head `a4c67c20708bc0ac0cca101b816f67294e281187`: Docs run `48200096234`, Title area run `48200096286`, and Checks run `48200096262` all report `action_required`; no jobs have started. No CI pass is claimed.
 - **CI routing clarification (2026-12-09):** the earlier statement that the Python MTP test was not covered by the active PR checks was incorrect. `.github/workflows/check.yml` is triggered by changes under `terminal/tools/**` and includes a `Python terminal/tools/` matrix job running `python tools/check --only py-tools`. `tools/check` defines `py-tools` as `pytest terminal/tools/test_*.py`, which includes `terminal/tools/test_qwen4_mtp_rt.py`. The separate `scripts-test.yml` workflow is indeed limited to the Node intake/reopen scripts, but it is not the relevant test workflow here. Once the maintainer approves the pending PR Actions runs, the Checks workflow should execute the new mixed-format fixture as part of the Python tools suite; no additional workflow is needed for this test.
 - Real OMP-v3 conversion, runtime loading, GPU memory, output parity, acceptance and performance: not run.
 
@@ -381,3 +381,26 @@ The relevant PR CI path has now been checked directly rather than inferred from 
 - The PR's Checks workflow run is currently `action_required`, with no jobs started. The correct next step is maintainer approval of the existing run, not adding another workflow.
 
 This corrects the earlier note that implied no current workflow covered the Python test. No test execution or PASS is claimed until the Checks workflow actually runs.
+
+
+## Active external-sidecar implementation context: PR #8860 (2026-12-09)
+
+A further upstream review found that the external-sidecar plumbing is already proposed in the active consolidated PR **[#8860](https://github.com/Niko1221/Strata/pull/8860)**, rather than being absent from the project roadmap:
+
+- PR #8737, which originally carried the opt-in sidecar work, was closed as superseded by #8860. The #8860 branch is `zacharyblasczyk/Strata` at `28fc7978f6be232c9d62e342c4641b941eeaccdb`, based on upstream `main` `3c18849d1ec6a9d737c05a691b0f339f502da6e5`. It is open and not merged.
+- On that branch, `terminal/strata_control/qwen4_family.py` defines `--mtp-sidecar` / `STRATA_QWEN4_MTP_SIDECAR`, accepts `rt`, `gguf`, `safetensors`, and `.strata` inputs, and validates standalone GGUF magic.
+- The GGUF path is explicitly packed with `tools/qwen4_mtp_rt.py --gguf <path> --out <runtime> --experts native`; the Safetensors path uses `--experts q8_0`. The runtime folder is kept separate as `mtp-rt-sidecar`, and the selected sidecar is protected from automatic refresh.
+- The branch's `docs/QWEN4_35B.md` describes this as an opt-in, between-release path. This is proposed branch functionality, not a claim that the current `main` or released package already contains the override.
+
+**Impact on our proposal:** the useful contribution from #8891 is now more specifically an artifact/packer compatibility validation for the OMP-v3 GGUF against the external-GGUF-sidecar route already proposed in #8860. We should avoid duplicating the sidecar CLI/config/refresh implementation. If the maintainers want this work, the natural integration target is the #8860 sidecar path (or a follow-up based on it), with our Q4_K/Q6_K test and OMP-specific evidence added as a focused validation layer.
+
+**Maintainer question refined:** would the maintainers like us to validate the OMP-v3 artifact specifically against the proposed #8860 `--mtp-sidecar` GGUF path, and provide a test/evidence commit for that stack, or should we keep #8891 documentation-only until #8860 lands?
+
+### Upstream implementation references
+
+- [#8860 consolidated stack](https://github.com/Niko1221/Strata/pull/8860)
+- [#8860 branch: qwen4_family.py sidecar validation and pack arguments](https://github.com/zacharyblasczyk/Strata/blob/28fc7978f6be232c9d62e342c4641b941eeaccdb/terminal/strata_control/qwen4_family.py)
+- [#8860 branch: drafter refresh protection](https://github.com/zacharyblasczyk/Strata/blob/28fc7978f6be232c9d62e342c4641b941eeaccdb/terminal/strata_control/drafter_source.py)
+- [#8860 branch: explicit sidecar documentation](https://github.com/zacharyblasczyk/Strata/blob/28fc7978f6be232c9d62e342c4641b941eeaccdb/docs/QWEN4_35B.md)
+
+No code from #8860 has been copied into this PR, and no new runtime test or MSI inference was performed.
