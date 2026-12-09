@@ -330,3 +330,40 @@ The MTP GGUF contains three QSA indexer tensors, while Strata's GGUF packer does
 Added `test_native_mixed_q4k_q6k_experts_exact_bytes_and_metadata` to `terminal/tools/test_qwen4_mtp_rt.py`. The fixture uses a valid 256-wide K-quant geometry and injects synthetic raw Q4_K gate/up and Q6_K down tensor blocks into the packer's reader. It checks the native type IDs, `experts.txt` metadata, computed per-expert and total payload sizes, and byte-for-byte preservation of each `[gate | up | down]` expert segment.
 
 The fixture is committed on this PR branch, but it has **not yet been executed**. The repository's current `scripts-test.yml` workflow only runs Node intake/reopen script tests and does not cover this Python MTP test. Therefore no PASS is claimed. Next validation is to run the focused Python test in an environment with the repository's pinned GGUF/NumPy dependencies, then run the full `test_qwen4_mtp_rt.py` suite. A real OMP-v3 conversion and CUDA loader smoke remain separate gates.
+
+
+## Maintainer alignment checkpoint (2026-12-09): existing GSQ-RCO MTP changes the scope
+
+A review of the current upstream `main` baseline (the PR base commit, `3c18849d1ec6a9d737c05a691b0f339f502da6e5`) surfaced an important point that narrows the value of this experiment:
+
+- Strata already has a native MTP path for the ISTA-DASLab GSQ-RCO Qwen4 builds. In `terminal/strata_control/qwen4_family.py`, the GSQ-RCO build metadata marks `mtp_in_file`; the comments identify `blk.40` in shard 1 as the drafter and specify `terminal/tools/qwen4_mtp_rt.py --gguf <shard1> --out <runtime> --experts native`, followed by the draft vocabulary.
+- The same source documents that this drafter is packed from the model's own in-file `blk.40`, with Q4_K expert matrices and an approximately 576 MiB runtime footprint. It is not the OMP-v3 sidecar.
+- The upstream community benchmark/report and setup path therefore already provide a native MTP route for the existing GSQ-RCO family. The OMP-v3 head is not required to turn on that existing capability.
+
+**Implication:** this PR should not be presented as fixing a missing MTP feature in Strata or as a prerequisite for using the GSQ-RCO model's own drafter. Its remaining research question is narrower: whether Strata should support/validate an *external, separately trained OMP-v3 MTP head* as an optional drafter, and whether such a head has any value when transferred to a different trunk. OMP's published MTP was matched to its OMP-v3 LoRA-adapted trunk; our GSQ-RCO trunk is not that matched target. Any test against GSQ-RCO remains a cross-trunk transfer probe.
+
+### Current evidence and gates (supersedes earlier status wording above)
+
+- Published GGUF metadata/tensor preflight: PASS on MSI; the read-only preflight derived trunk block 40 from `block_count=41` and `nextn_predict_layers=1`, and checked the expected Qwen4 MTP metadata and tensor inventory.
+- Existing `test_qwen4_mtp_rt.py` suite: 3/3 PASS on MSI for the pre-existing synthetic Q8_0 fixtures.
+- Mixed Q4_K gate/up + Q6_K down native fixture: committed, statically reviewed, **not executed**.
+- GitHub Actions for PR head `3e86eeb88b273f50ccc8bd372c148b82a650bed1`: Docs, Title area and Checks all report `action_required`; the latest-attempt job lists are empty. No CI pass is claimed. The existing `scripts-test.yml` workflow does not execute this Python MTP test.
+- Real OMP-v3 conversion, runtime loading, GPU memory, output parity, acceptance and performance: not run.
+
+### Questions for the Strata maintainer
+
+Before spending more effort on conversion or proposing runtime changes, we would like to confirm whether this direction is useful to the project:
+
+1. Is optional support for an external OMP-v3 MTP sidecar (including its native Q4_K/Q6_K expert payload) aligned with Strata's roadmap or of interest to you?
+2. Would a cross-trunk experiment against ISTA GSQ-RCO be useful research, given that the OMP-v3 drafter was trained against a different, LoRA-adapted trunk?
+3. Or would you prefer that we stop/park this branch and focus exclusively on validating and documenting the existing in-file GSQ-RCO MTP path?
+
+Our intended approach is conservative and additive: no change to Strata defaults, no replacement of the existing in-file drafter, no engine/runtime modification without maintainer agreement, and no MSI inference until the binary/packer test gates are complete. If the external-head direction is not useful, we will not pursue it further.
+
+### Upstream references checked
+
+- [Qwen4 family and GSQ-RCO in-file MTP setup](https://github.com/Niko1221/Strata/blob/main/terminal/strata_control/qwen4_family.py)
+- [Qwen4 MTP runtime packer](https://github.com/Niko1221/Strata/blob/main/terminal/tools/qwen4_mtp_rt.py)
+- [GSQ-RCO community benchmark report](https://github.com/Niko1221/Strata/blob/main/docs/bench-results/2026-12-06-community-r9700-qwen4-35b-a3b-ista-gsq-rco/README.md)
+
+No new runtime conversion or MSI inference was performed for this checkpoint.
