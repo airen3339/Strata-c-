@@ -242,7 +242,6 @@ class Qwen4MtpRtTest(unittest.TestCase):
         # K-quants require 256-element rows; use a valid Qwen4 geometry for this fixture.
         global N, FF, NE, HC, LR, NH, NKV, HD, HC_DIM
         saved = (N, FF, NE, HC, LR, NH, NKV, HD, HC_DIM)
-        reader = None
         try:
             N, FF, NE, HC, LR, NH, NKV, HD = 256, 256, 2, 4, 32, 4, 2, 32
             HC_DIM = HC * N
@@ -253,7 +252,6 @@ class Qwen4MtpRtTest(unittest.TestCase):
 
                 original_reader = MTP_RT.gguf.GGUFReader
                 original = original_reader(str(src))
-                reader = original
                 q4k = gguf.GGMLQuantizationType.Q4_K
                 q6k = gguf.GGMLQuantizationType.Q6_K
                 q4_blk, q4_size = gguf.GGML_QUANT_SIZES[q4k]
