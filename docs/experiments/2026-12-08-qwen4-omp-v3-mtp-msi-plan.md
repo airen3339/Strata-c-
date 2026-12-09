@@ -323,3 +323,10 @@ The GGUF and Safetensors packer routes have intentionally different norm handlin
 The MTP GGUF contains three QSA indexer tensors, while Strata's GGUF packer does not emit them. This is not currently a blocker for the inspected runtime because `engine/src/core/mtp.cpp` uses dense attention for the drafter, does not read indexer state, and does not require indexer weights. The Safetensors packer has an optional indexer path for completeness.
 
 **Status:** static required-tensor mapping looks complete; metadata preflight, actual `rt/` conversion, packer tests, MSI runtime smoke, and output parity remain pending. No runtime/performance claim is made.
+
+
+### Mixed native expert-format test added (2026-12-09)
+
+Added `test_native_mixed_q4k_q6k_experts_exact_bytes_and_metadata` to `terminal/tools/test_qwen4_mtp_rt.py`. The fixture uses a valid 256-wide K-quant geometry and injects synthetic raw Q4_K gate/up and Q6_K down tensor blocks into the packer's reader. It checks the native type IDs, `experts.txt` metadata, computed per-expert and total payload sizes, and byte-for-byte preservation of each `[gate | up | down]` expert segment.
+
+The fixture is committed on this PR branch, but it has **not yet been executed**. The repository's current `scripts-test.yml` workflow only runs Node intake/reopen script tests and does not cover this Python MTP test. Therefore no PASS is claimed. Next validation is to run the focused Python test in an environment with the repository's pinned GGUF/NumPy dependencies, then run the full `test_qwen4_mtp_rt.py` suite. A real OMP-v3 conversion and CUDA loader smoke remain separate gates.
