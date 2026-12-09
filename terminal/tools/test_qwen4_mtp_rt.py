@@ -269,9 +269,9 @@ class Qwen4MtpRtTest(unittest.TestCase):
                 self.assertEqual((out / "experts.bin").stat().st_size, NE * per_expert)
 
                 metadata = (out / "experts.txt").read_text(encoding="utf-8")
-                self.assertIn(f"gu_type {int(q4k)}\\n", metadata)
-                self.assertIn(f"d_type {int(q6k)}\\n", metadata)
-                self.assertIn(f"blob_bytes {per_expert}\\n", metadata)
+                self.assertIn(f"gu_type {int(q4k)}\n", metadata)
+                self.assertIn(f"d_type {int(q6k)}\n", metadata)
+                self.assertIn(f"blob_bytes {per_expert}\n", metadata)
 
                 gate = np.asarray(refs["ffn_gate_exps.weight"]).view(np.uint8).reshape(NE, FF * gu_row)
                 up = np.asarray(refs["ffn_up_exps.weight"]).view(np.uint8).reshape(NE, FF * gu_row)
