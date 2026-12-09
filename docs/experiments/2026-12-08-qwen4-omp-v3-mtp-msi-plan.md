@@ -293,7 +293,7 @@ This inventory is consistent with the intended Qwen4 MTP artifact family. Howeve
 **Still not run / not established**
 - Exact GGUF metadata values and complete converter geometry validation.
 - Numerical equivalence of fused LoRA A/B tensors.
-- Actual OMP RMSNorm source values versus Strata's `norm_offset=1.0`.
+- Optional value-level inspection of individual MTP RMSNorm vectors (the source-level offset convention is now matched).
 - MTP conversion through Strata's packer and its converter tests.
 - PEFT LoRA loading or merging in Strata.
 - MSI inference, GPU runtime, A/B/A, acceptance, throughput, output parity, memory and thermal measurements.
@@ -305,10 +305,10 @@ The MTP head remains a matched drafter for the OMP-v3 adapted trunk, not for the
 
 Published: [LoRA exporter path audit](reports/lora-exporter-path-audit.md).
 
-- The inspected llama.cpp source revisions are pinned by blob SHA in the addendum. The Qwen4 model class defines the shared-input merge from `ATTN_QKV` + `ATTN_GATE` to `ATTN_QKV_GATE`, but `_merge_shared_input()` bypasses that merge when the data object exposes `get_lora_A_B()`. The generic LoRA converter uses `LoraTorchTensor`, so the current source does not prove that the published GGUF's 30-pair difference was produced by this fusion.
-- OMP-v3's published pipeline explicitly uses `convert_lora_to_gguf.py` followed by `merge-qkv-gate`; the utility's source documents and implements the exact rank-32 transformation and scale correction. The 30-pair discrepancy is resolved structurally and algebraically, although raw-input-to-published-output numerical recomputation has not been run.
+- The inspected llama.cpp source revisions are pinned by blob SHA in the addendum. The Qwen4 base-model exporter defines the shared `ATTN_QKV` + `ATTN_GATE` projection, but the generic LoRA converter bypasses its own shared-input merge for `LoraTorchTensor` objects.
+- OMP-v3 closes that gap explicitly: its published pipeline runs `convert_lora_to_gguf.py` followed by `merge-qkv-gate`. The OMP utility's source documents and implements the exact rank-32 A concatenation, block-diagonal B construction, and factor-of-two scale correction. The 30-pair discrepancy is therefore resolved structurally and algebraically; raw-input-to-published-output numerical recomputation remains an optional integrity check.
 - The MTP GGUF includes three `blk.40.indexer.*` tensors. Strata's GGUF packer does not emit them, but `engine/src/core/mtp.cpp` explicitly documents the drafter attention as dense attention with no indexer state read, and does not list indexer weights as required. Their absence from `dense.bin` is not currently a blocker for this runtime path.
-- No conversion or MSI runtime validation has been run.
+- No Strata packer conversion or MSI runtime validation has been run.
 
 
 **Correction (2026-12-09):** The previous note that the 30-pair discrepancy was unresolved is superseded. The original OMP-v3 repository's `tools/lora_adapters.py` and `docs/pipeline.md` identify the post-conversion `merge-qkv-gate` step. See [the pinned source-level audit](2026-12-09-omp-v3-binary-audit/reports/lora-exporter-path-audit.md).
