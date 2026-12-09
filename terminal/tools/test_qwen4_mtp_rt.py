@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import numpy as np
@@ -277,7 +278,7 @@ class Qwen4MtpRtTest(unittest.TestCase):
                     tensors = mixed
                     data = original.data
 
-                with unittest.mock.patch.object(MTP_RT.gguf, "GGUFReader", return_value=MixedReader()):
+                with mock.patch.object(MTP_RT.gguf, "GGUFReader", return_value=MixedReader()):
                     info = MTP_RT.build_mtp_rt(src, out, experts_fmt="native")
 
                 self.assertEqual(info["gu_type"], int(q4k))
@@ -287,9 +288,9 @@ class Qwen4MtpRtTest(unittest.TestCase):
                 self.assertEqual((out / "experts.bin").stat().st_size, NE * per_expert)
 
                 metadata = (out / "experts.txt").read_text(encoding="utf-8")
-                self.assertIn(f"gu_type {int(q4k)}\\n", metadata)
-                self.assertIn(f"d_type {int(q6k)}\\n", metadata)
-                self.assertIn(f"blob_bytes {per_expert}\\n", metadata)
+                self.assertIn(f"gu_type {int(q4k)}\n", metadata)
+                self.assertIn(f"d_type {int(q6k)}\n", metadata)
+                self.assertIn(f"blob_bytes {per_expert}\n", metadata)
 
                 gate = next(t.data for t in mixed if t.name.endswith("ffn_gate_exps.weight"))
                 up = next(t.data for t in mixed if t.name.endswith("ffn_up_exps.weight"))
