@@ -67,12 +67,14 @@ Therefore, the published llama.cpp-style MTP GGUF must go through the GGUF packe
 Run it in the existing audit venv on the MSI:
 
 ```bash
-cd "$HOME/omp-v3-binary-audit"
+RUN="$HOME/omp-v3-binary-audit"
+curl -fsSL "https://raw.githubusercontent.com/robertosantosx2/Strata/docs/qwen4-omp-mtp-msi-experiment-2026-12-08/docs/experiments/2026-12-09-omp-v3-binary-audit/validate_mtp_gguf.py" -o "$RUN/validate_mtp_gguf.py"
+cd "$RUN"
 . .venv/bin/activate
-python docs/experiments/2026-12-09-omp-v3-binary-audit/validate_mtp_gguf.py
+python validate_mtp_gguf.py
 ```
 
-If the audit folder is a checkout of the Strata PR branch, the script path is relative to that checkout; otherwise copy the script into the audit folder or pass the GGUF path as its first argument. Expected runtime is a few seconds; check for the final `PASS` line and the printed `block_count`, `nextn_predict_layers`, and `derived_trunk_layer=40`.
+The command above fetches the read-only script directly from the published PR branch into the existing audit folder. Expected runtime is a few seconds; check for the final `PASS` line and the printed `block_count`, `nextn_predict_layers`, and `derived_trunk_layer=40`.
 
 ## Current decision
 
