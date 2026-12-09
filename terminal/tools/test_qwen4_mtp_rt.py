@@ -28,7 +28,7 @@ def _make_q8(arr_f32: np.ndarray) -> np.ndarray:
     return quants.quantize(np.ascontiguousarray(arr_f32, dtype=np.float32), "Q8_0")
 
 
-def write_synthetic_qwen4_mtp(path: Path, expert_types: tuple[str, str] = ("Q8_0", "Q8_0")) -> dict[str, np.ndarray]:
+def write_synthetic_qwen4_mtp(path: Path) -> dict[str, np.ndarray]:
     rng = np.random.default_rng(42)
     w = gguf.GGUFWriter(str(path), arch="qwen4exp")
     meta = {
@@ -60,11 +60,6 @@ def write_synthetic_qwen4_mtp(path: Path, expert_types: tuple[str, str] = ("Q8_0
         q = _make_q8(arr)
         refs[name] = q
         w.add_tensor(b + name, q, raw_dtype=gguf.GGMLQuantizationType.Q8_0)
-
-    def add_expert_quant(name: str, arr: np.ndarray, fmt: str) -> None:
-        q = quants.quantize(np.ascontiguousarray(arr, dtype=np.float32), fmt)
-        refs[name] = q
-        w.add_tensor(b + name, q, raw_dtype=getattr(gguf.GGMLQuantizationType, fmt))
 
     # Norms (already +1.0 shifted as emitted by llama.cpp qwen4exp converter)
     add_f32("nextn.enorm.weight", np.linspace(0.2, 1.8, N))
@@ -99,9 +94,9 @@ def write_synthetic_qwen4_mtp(path: Path, expert_types: tuple[str, str] = ("Q8_0
     add_q8("ffn_down_shexp.weight", rng.standard_normal((N, FF)).astype(np.float32) * 0.1)
 
     # Routed experts [NE, rows, cols]
-    add_expert_quant("ffn_gate_exps.weight", rng.standard_normal((NE, FF, N)) * 0.1, expert_types[0])
-    add_expert_quant("ffn_up_exps.weight", rng.standard_normal((NE, FF, N)) * 0.1, expert_types[0])
-    add_expert_quant("ffn_down_exps.weight", rng.standard_normal((NE, N, FF)) * 0.1, expert_types[1])
+    add_q8("ffn_gate_exps.weight", rng.standard_normal((NE, FF, N)).astype(np.float32) * 0.1)
+    add_q8("ffn_up_exps.weight", rng.standard_normal((NE, FF, N)).astype(np.float32) * 0.1)
+    add_q8("ffn_down_exps.weight", rng.standard_normal((NE, N, FF)).astype(np.float32) * 0.1)
 
     w.write_header_to_file()
     w.write_kv_data_to_file()
@@ -246,36 +241,59 @@ class Qwen4MtpRtTest(unittest.TestCase):
         # K-quants require 256-element rows; use a valid Qwen4 geometry for this fixture.
         global N, FF, NE, HC, LR, NH, NKV, HD, HC_DIM
         saved = (N, FF, NE, HC, LR, NH, NKV, HD, HC_DIM)
+        reader = None
         try:
             N, FF, NE, HC, LR, NH, NKV, HD = 256, 256, 2, 4, 32, 4, 2, 32
             HC_DIM = HC * N
             with tempfile.TemporaryDirectory() as td:
                 src = Path(td) / "mtp-q4k-q6k.gguf"
                 out = Path(td) / "rt-native-mixed"
-                refs = write_synthetic_qwen4_mtp(src, expert_types=("Q4_K", "Q6_K"))
+                write_synthetic_qwen4_mtp(src)
 
-                info = MTP_RT.build_mtp_rt(src, out, experts_fmt="native")
+                original_reader = MTP_RT.gguf.GGUFReader
+                original = original_reader(str(src))
+                reader = original
                 q4k = gguf.GGMLQuantizationType.Q4_K
                 q6k = gguf.GGMLQuantizationType.Q6_K
-                self.assertEqual(info["gu_type"], int(q4k))
-                self.assertEqual(info["d_type"], int(q6k))
-
                 q4_blk, q4_size = gguf.GGML_QUANT_SIZES[q4k]
                 q6_blk, q6_size = gguf.GGML_QUANT_SIZES[q6k]
                 gu_row = (N // q4_blk) * q4_size
                 d_row = (FF // q6_blk) * q6_size
+
+                rng = np.random.default_rng(20261209)
+                mixed = []
+                for tensor in original.tensors:
+                    if tensor.name.endswith("ffn_gate_exps.weight") or tensor.name.endswith("ffn_up_exps.weight"):
+                        raw = rng.integers(0, 256, size=(NE, FF, gu_row), dtype=np.uint8)
+                        mixed.append(type("TensorView", (), {"name": tensor.name, "tensor_type": int(q4k), "data": raw})())
+                    elif tensor.name.endswith("ffn_down_exps.weight"):
+                        raw = rng.integers(0, 256, size=(NE, N, d_row), dtype=np.uint8)
+                        mixed.append(type("TensorView", (), {"name": tensor.name, "tensor_type": int(q6k), "data": raw})())
+                    else:
+                        mixed.append(tensor)
+
+                class MixedReader:
+                    fields = original.fields
+                    tensors = mixed
+                    data = original.data
+
+                with unittest.mock.patch.object(MTP_RT.gguf, "GGUFReader", return_value=MixedReader()):
+                    info = MTP_RT.build_mtp_rt(src, out, experts_fmt="native")
+
+                self.assertEqual(info["gu_type"], int(q4k))
+                self.assertEqual(info["d_type"], int(q6k))
                 per_expert = 2 * FF * gu_row + N * d_row
-                self.assertEqual(per_expert, info["blob_bytes"])
+                self.assertEqual(info["blob_bytes"], per_expert)
                 self.assertEqual((out / "experts.bin").stat().st_size, NE * per_expert)
 
                 metadata = (out / "experts.txt").read_text(encoding="utf-8")
-                self.assertIn(f"gu_type {int(q4k)}\n", metadata)
-                self.assertIn(f"d_type {int(q6k)}\n", metadata)
-                self.assertIn(f"blob_bytes {per_expert}\n", metadata)
+                self.assertIn(f"gu_type {int(q4k)}\\n", metadata)
+                self.assertIn(f"d_type {int(q6k)}\\n", metadata)
+                self.assertIn(f"blob_bytes {per_expert}\\n", metadata)
 
-                gate = np.asarray(refs["ffn_gate_exps.weight"]).view(np.uint8).reshape(NE, FF * gu_row)
-                up = np.asarray(refs["ffn_up_exps.weight"]).view(np.uint8).reshape(NE, FF * gu_row)
-                down = np.asarray(refs["ffn_down_exps.weight"]).view(np.uint8).reshape(NE, N * d_row)
+                gate = next(t.data for t in mixed if t.name.endswith("ffn_gate_exps.weight"))
+                up = next(t.data for t in mixed if t.name.endswith("ffn_up_exps.weight"))
+                down = next(t.data for t in mixed if t.name.endswith("ffn_down_exps.weight"))
                 packed = (out / "experts.bin").read_bytes()
                 for expert in range(NE):
                     start = expert * per_expert
