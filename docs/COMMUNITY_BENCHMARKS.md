@@ -20,6 +20,8 @@ and their limits. Report what you actually measured and label estimates separate
 
 ## Community reports
 
+- [2026-11-22: MSI laptop, NVIDIA CUDA, Inkling-2-Mini SQ-10](bench-results/2026-11-22-community-msi-inkling2-sq10/README.md): Strata terminal / `strata-inkling` 0.1.65, 8K context, one 26-token prompt; 15.8 tok/s prompt and 8.3 tok/s decode. Model loaded and API generation ran, but the 96-token cap produced only `La GPU`; a bring-up observation, not a quality or DSpark performance benchmark.
+
 - [2026-12-06: AMD Radeon RX 7900 XTX 24 GB (gfx1100), Windows 11, 32 GB RAM](bench-results/2026-12-06-community-rx-7900-xtx-32gb-ram-qwen4-ud-q4-k-xl/README.md):
   official Strata desktop `0.2.28` (`strata-q4-lite` `0.1.75.1`, `windows-x86_64-hip-rdna3`), `Qwen4-35B-A3B` `UD-Q4_K_XL` (reported in #8330 by `@icocoon`; `--ram-keep-gib 4` restores the full lend region on 32 GB RAM).
 - [2026-12-06: NVIDIA RTX 5070 12 GB, Ryzen 7 9700X, 126 GB RAM, Windows 11](bench-results/2026-12-06-community-rtx-5070-12gb-qwen4-ultra-loop/README.md):
